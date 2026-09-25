@@ -25,6 +25,7 @@
  */
 
 #ifdef HAVE_LIBGEN_H
+#include <time.h>
 #include <libgen.h>
 #endif
 #include <stdlib.h>
@@ -2042,24 +2043,39 @@ mos_gem_bo_wait_rendering_xe(struct mos_linux_bo *bo)
 }
 
 /**
- * @timeout_ns indicates to timeout for waiting, but it is fake timeout;
- *     it only indicates to wait bo rendering completed or check bo busy state.
- *     if timeout_ns != 0, wait bo rendering completed.
- *     if timeout_ns == 0. check bo busy state.
+ * @timeout_ns is relative, in nanoseconds:
+ *     if timeout_ns == 0, check bo busy state.
+ *     if timeout_ns < 0 or INT64_MAX, wait until bo rendering completed.
+ *     otherwise wait at most timeout_ns and return -ETIME when it passes, so
+ *     vaSyncSurface2 with a timeout returns VA_STATUS_ERROR_TIMEDOUT instead
+ *     of blocking for as long as a hung job does.
  */
 static int
 mos_gem_bo_wait_xe(struct mos_linux_bo *bo, int64_t timeout_ns)
 {
-    if (timeout_ns)
+    if (timeout_ns == 0)
+    {
+        return mos_gem_bo_busy_xe(bo) ? -ETIME : 0;
+    }
+
+    if (timeout_ns < 0 || timeout_ns == INT64_MAX)
     {
         mos_gem_bo_wait_rendering_xe(bo);
         return 0;
     }
-    else
-    {
-        return mos_gem_bo_busy_xe(bo) ? -ETIME : 0;
-    }
-    return 0;
+
+    // DRM_IOCTL_SYNCOBJ_TIMELINE_WAIT takes an absolute CLOCK_MONOTONIC deadline.
+    struct timespec now = {};
+    clock_gettime(CLOCK_MONOTONIC, &now);
+    int64_t now_ns   = (int64_t)now.tv_sec * 1000000000LL + now.tv_nsec;
+    int64_t deadline = timeout_ns > INT64_MAX - now_ns ? INT64_MAX : now_ns + timeout_ns;
+
+    int ret = __mos_gem_bo_wait_timeline_rendering_with_flags_xe(bo,
+        deadline,
+        DRM_SYNCOBJ_WAIT_FLAGS_WAIT_ALL,
+        EXEC_OBJECT_READ_XE | EXEC_OBJECT_WRITE_XE,
+        nullptr);
+    return ret ? -ETIME : 0;
 }
 
 /**
