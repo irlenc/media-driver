@@ -24,6 +24,7 @@
 //! \brief    Implements class for DDI media avc encode
 //!
 
+#include <cstdlib>
 #include "media_libva.h"
 #include "media_libva_encoder.h"
 #include "media_libva_util.h"
@@ -1392,6 +1393,17 @@ VAStatus DdiEncodeAvc::ParsePicParams(
     //save ucMinimumQP and ucMaximumQP
     uint8_t ucMinQP = picParams->ucMinimumQP, ucMaxQP = picParams->ucMaximumQP;
     MOS_ZeroMemory(picParams, sizeof(CODEC_AVC_ENCODE_PIC_PARAMS));
+    // INTEL_MEDIA_SINGLE_PASS_BRC=1 asks VDEnc BRC for a single pass per
+    // frame (BRCPrecision 1): one HuC BRC update and one PAK instead of two
+    // HuC updates and a conditional second PAK. VA-API has no field for it.
+    static const bool singlePassBrc = []() {
+        const char *env = getenv("INTEL_MEDIA_SINGLE_PASS_BRC");
+        return env && atoi(env) == 1;
+    }();
+    if (singlePassBrc)
+    {
+        picParams->BRCPrecision = 1;
+    }
     if(ucMinQP || ucMaxQP)
     {
         if (ucMaxQP == 0 && ucMinQP)
