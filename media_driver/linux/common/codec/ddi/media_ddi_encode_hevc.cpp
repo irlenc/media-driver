@@ -24,6 +24,7 @@
 //! \brief    HEVC class definition for DDI media encoder.
 //!
 
+#include <cstdlib>
 #include "media_ddi_base.h"
 #include "media_ddi_encode_base.h"
 #include "media_ddi_encode_hevc.h"
@@ -606,6 +607,17 @@ VAStatus DdiEncodeHevc::ParsePicParams(
     PCODEC_HEVC_ENCODE_PICTURE_PARAMS hevcPicParams = (PCODEC_HEVC_ENCODE_PICTURE_PARAMS)((uint8_t *)m_encodeCtx->pPicParams);
     DDI_CHK_NULL(hevcPicParams, "nullptr hevcPicParams", VA_STATUS_ERROR_INVALID_PARAMETER);
     MOS_ZeroMemory(hevcPicParams, sizeof(CODEC_HEVC_ENCODE_PICTURE_PARAMS));
+    // INTEL_MEDIA_SINGLE_PASS_BRC=1 asks VDEnc BRC for a single pass per
+    // frame (BRCPrecision 1): one HuC BRC update and one PAK instead of two
+    // HuC updates and a conditional second PAK. VA-API has no field for it.
+    static const bool singlePassBrc = []() {
+        const char *env = getenv("INTEL_MEDIA_SINGLE_PASS_BRC");
+        return env && atoi(env) == 1;
+    }();
+    if (singlePassBrc)
+    {
+        hevcPicParams->BRCPrecision = 1;
+    }
 
     PCODEC_HEVC_ENCODE_SEQUENCE_PARAMS hevcSeqParams = (PCODEC_HEVC_ENCODE_SEQUENCE_PARAMS)((uint8_t *)m_encodeCtx->pSeqParams);
 
