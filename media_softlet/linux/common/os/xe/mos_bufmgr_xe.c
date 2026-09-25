@@ -255,6 +255,9 @@ typedef struct mos_xe_bufmgr_gem {
 #define EXEC_QUEUE_TIMESLICE_DEFAULT    -1
 #define EXEC_QUEUE_TIMESLICE_MAX        100000 //100ms
     int32_t exec_queue_timeslice;
+    /* Priority for every exec queue (xe_exec_queue_priority: 0 low,
+     * 1 normal, 2 high), or -1 for the kernel default. */
+    int32_t exec_queue_priority;
 } mos_xe_bufmgr_gem;
 
 typedef struct mos_xe_exec_bo {
@@ -962,6 +965,7 @@ mos_context_create_shared_xe(
     struct drm_xe_ext_set_property* ext = nullptr;
     struct drm_xe_ext_set_property timeslice;
     struct drm_xe_ext_set_property protect;
+    struct drm_xe_ext_set_property priority;
 
     /**
      * Set exec_queue timeslice for render/ compute only as WA to ensure exec sequence.
@@ -982,6 +986,22 @@ mos_context_create_shared_xe(
         ext = &timeslice;
         MOS_DRM_NORMALMESSAGE("WA: exec_queue timeslice set by engine class(%d), value(%d)",
                     engine_class, bufmgr_gem->exec_queue_timeslice);
+    }
+
+    /**
+     * Set exec_queue priority when the process asked for one. A process
+     * sharing the GPU with others can lower itself so the others win when
+     * the engines are oversubscribed; raising above normal needs
+     * CAP_SYS_NICE and fails the create without it.
+     */
+    if (bufmgr_gem->exec_queue_priority >= 0)
+    {
+        memclear(priority);
+        priority.base.name = DRM_XE_EXEC_QUEUE_EXTENSION_SET_PROPERTY;
+        priority.property = DRM_XE_EXEC_QUEUE_SET_PROPERTY_PRIORITY;
+        priority.value = bufmgr_gem->exec_queue_priority;
+        priority.base.next_extension = (uintptr_t)ext;
+        ext = &priority;
     }
 
     /**
@@ -3709,6 +3729,18 @@ mos_bufmgr_gem_init_xe(int fd, int batch_size)
 
     bufmgr_gem->exec_queue_timeslice = EXEC_QUEUE_TIMESLICE_DEFAULT;
     MOS_READ_ENV_VARIABLE(INTEL_ENGINE_TIMESLICE, MOS_USER_FEATURE_VALUE_TYPE_INT32, bufmgr_gem->exec_queue_timeslice);
+
+    // INTEL_MEDIA_EXEC_QUEUE_PRIORITY=low|normal|high
+    bufmgr_gem->exec_queue_priority = -1;
+    {
+        const char *priority_env = getenv("INTEL_MEDIA_EXEC_QUEUE_PRIORITY");
+        if (priority_env && !strcmp(priority_env, "low"))
+            bufmgr_gem->exec_queue_priority = 0;
+        else if (priority_env && !strcmp(priority_env, "normal"))
+            bufmgr_gem->exec_queue_priority = 1;
+        else if (priority_env && !strcmp(priority_env, "high"))
+            bufmgr_gem->exec_queue_priority = 2;
+    }
     if (bufmgr_gem->exec_queue_timeslice <= 0
             || bufmgr_gem->exec_queue_timeslice >= EXEC_QUEUE_TIMESLICE_MAX)
     {
