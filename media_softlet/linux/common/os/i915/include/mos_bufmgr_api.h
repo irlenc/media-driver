@@ -213,6 +213,12 @@ struct mos_drm_bo_alloc_ext{
     uint16_t pat_index = PAT_INDEX_INVALID;
     bool     cpu_cacheable = true;
     bool     scanout_surf  = false;
+    /**
+     * xe: the bo is never exported, so it can share its VM's reservation
+     * object. A bo that may be exported joins the VM's external objects,
+     * and every submission on the VM locks and fences each one of those.
+     */
+    bool     vm_private    = false;
 };
 
 struct mos_drm_bo_alloc {

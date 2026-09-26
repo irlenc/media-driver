@@ -250,6 +250,8 @@ MOS_STATUS GraphicsResourceSpecific::Allocate(OsContext* osContextPtr, CreatePar
         alloc.size = bufSize;
         alloc.alignment = 4096;
         alloc.ext.mem_type = mem_type;
+        // The driver's own resources are never exported; see vm_private.
+        alloc.ext.vm_private = true;
         boPtr = mos_bo_alloc(pOsContextSpecific->m_bufmgr, &alloc);
     }
     else
@@ -261,6 +263,7 @@ MOS_STATUS GraphicsResourceSpecific::Allocate(OsContext* osContextPtr, CreatePar
         alloc_tiled.cpp = 1;
         alloc_tiled.ext.tiling_mode = tileFormatLinux;
         alloc_tiled.ext.mem_type = mem_type;
+        alloc_tiled.ext.vm_private = true;
 
         boPtr = mos_bo_alloc_tiled(pOsContextSpecific->m_bufmgr,
                         &alloc_tiled);

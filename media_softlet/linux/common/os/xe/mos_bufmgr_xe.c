@@ -258,6 +258,8 @@ typedef struct mos_xe_bufmgr_gem {
     /* Priority for every exec queue (xe_exec_queue_priority: 0 low,
      * 1 normal, 2 high), or -1 for the kernel default. */
     int32_t exec_queue_priority;
+    // Whether bos a caller never exports are created private to the VM.
+    bool vm_private_bo;
 } mos_xe_bufmgr_gem;
 
 typedef struct mos_xe_exec_bo {
@@ -336,6 +338,11 @@ typedef struct mos_xe_bo_gem {
      * Boolean of whether this buffer is imported from external
      */
     bool is_imported;
+    /**
+     * Created private to the bufmgr's VM (drm_xe_gem_create.vm_id), so it
+     * shares the VM's reservation object and cannot be exported.
+     */
+    bool is_vm_private;
     /**
      * @cpu_caching: The CPU caching mode to select for this object. If
      * mmaping the object the mode selected here will also be used.
@@ -1371,6 +1378,7 @@ mos_bo_alloc_xe(struct mos_bufmgr *bufmgr,
     memclear(bo_gem->bo);
     bo_gem->is_exported = false;
     bo_gem->is_imported = false;
+    bo_gem->is_vm_private = false;
     bo_gem->is_userptr = false;
     bo_gem->last_exec_read_exec_queue = INVALID_EXEC_QUEUE_ID;
     bo_gem->last_exec_write_exec_queue = INVALID_EXEC_QUEUE_ID;
@@ -1411,8 +1419,14 @@ mos_bo_alloc_xe(struct mos_bufmgr *bufmgr,
         create.placement = bufmgr_gem->mem_regions_mask & 0x1;
     }
 
-    //Note: We suggest vm_id=0 here as default, otherwise this bo cannot be exported as prelim fd.
-    create.vm_id = 0;
+    /**
+     * A bo created with vm_id 0 can be exported, and joins the VM's external
+     * objects, which every submission locks and fences one by one. A bo the
+     * caller never exports is created private to the VM instead: it shares
+     * the VM's reservation object and costs a submission nothing.
+     */
+    bo_gem->is_vm_private = alloc->ext.vm_private && bufmgr_gem->vm_private_bo;
+    create.vm_id = bo_gem->is_vm_private ? bufmgr_gem->vm_id : 0;
     create.size = ALIGN(alloc->size, bo_align);
 
     /**
@@ -1624,6 +1638,7 @@ mos_bo_alloc_userptr_xe(struct mos_bufmgr *bufmgr,
     memclear(bo_gem->bo);
     bo_gem->is_exported = false;
     bo_gem->is_imported = false;
+    bo_gem->is_vm_private = false;
     bo_gem->is_userptr = true;
     bo_gem->last_exec_read_exec_queue = INVALID_EXEC_QUEUE_ID;
     bo_gem->last_exec_write_exec_queue = INVALID_EXEC_QUEUE_ID;
@@ -1727,6 +1742,7 @@ mos_bo_create_from_prime_xe(struct mos_bufmgr *bufmgr, struct mos_drm_bo_alloc_p
     memclear(bo_gem->bo);
     bo_gem->is_exported = false;
     bo_gem->is_imported = true;
+    bo_gem->is_vm_private = false;
     bo_gem->is_userptr = false;
     bo_gem->last_exec_read_exec_queue = INVALID_EXEC_QUEUE_ID;
     bo_gem->last_exec_write_exec_queue = INVALID_EXEC_QUEUE_ID;
@@ -1792,6 +1808,13 @@ mos_bo_export_to_prime_xe(struct mos_linux_bo *bo, int *prime_fd)
 {
     struct mos_xe_bufmgr_gem *bufmgr_gem = (struct mos_xe_bufmgr_gem *) bo->bufmgr;
     struct mos_xe_bo_gem *bo_gem = (struct mos_xe_bo_gem *) bo;
+
+    if (bo_gem->is_vm_private)
+    {
+        MOS_DRM_ASSERTMESSAGE("bo %d (%s) is private to its VM and cannot be exported",
+            bo_gem->gem_handle, bo_gem->name);
+        return -EINVAL;
+    }
 
     bufmgr_gem->m_lock.lock();
     if (DRMLISTEMPTY(&bo_gem->name_list))
@@ -3729,6 +3752,14 @@ mos_bufmgr_gem_init_xe(int fd, int batch_size)
 
     bufmgr_gem->exec_queue_timeslice = EXEC_QUEUE_TIMESLICE_DEFAULT;
     MOS_READ_ENV_VARIABLE(INTEL_ENGINE_TIMESLICE, MOS_USER_FEATURE_VALUE_TYPE_INT32, bufmgr_gem->exec_queue_timeslice);
+
+    // INTEL_MEDIA_XE_VM_PRIVATE_BO=0 creates every bo exportable again.
+    bufmgr_gem->vm_private_bo = true;
+    {
+        const char *vm_private_env = getenv("INTEL_MEDIA_XE_VM_PRIVATE_BO");
+        if (vm_private_env && !strcmp(vm_private_env, "0"))
+            bufmgr_gem->vm_private_bo = false;
+    }
 
     // INTEL_MEDIA_EXEC_QUEUE_PRIORITY=low|normal|high
     bufmgr_gem->exec_queue_priority = -1;
