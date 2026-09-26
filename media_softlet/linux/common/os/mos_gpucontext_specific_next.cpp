@@ -1186,6 +1186,7 @@ MOS_LINUX_BO* GpuContextSpecificNext::GetNopCommandBuffer(
     alloc.size = 4096;
     alloc.alignment = 4096;
     alloc.ext.mem_type = MOS_MEMPOOL_VIDEOMEMORY;
+    alloc.ext.vm_private = true;
     bo = mos_bo_alloc(perStreamParameters->bufmgr, &alloc);
     if(bo == nullptr)
     {

@@ -306,6 +306,8 @@ MOS_STATUS GraphicsResourceSpecificNext::Allocate(OsContextNext* osContextPtr, C
         alloc.ext.mem_type = mem_type;
         alloc.ext.pat_index = patIndex;
         alloc.ext.cpu_cacheable = isCpuCacheable;
+        // The driver's own resources are never exported; see vm_private.
+        alloc.ext.vm_private = true;
         boPtr = mos_bo_alloc(pOsContextSpecific->m_bufmgr, &alloc);
     }
     else
@@ -319,6 +321,7 @@ MOS_STATUS GraphicsResourceSpecificNext::Allocate(OsContextNext* osContextPtr, C
         alloc_tiled.ext.mem_type = mem_type;
         alloc_tiled.ext.pat_index = patIndex;
         alloc_tiled.ext.cpu_cacheable = isCpuCacheable;
+        alloc_tiled.ext.vm_private = true;
 
         boPtr = mos_bo_alloc_tiled(pOsContextSpecific->m_bufmgr, &alloc_tiled);
         bufPitch = (uint32_t)alloc_tiled.pitch;
