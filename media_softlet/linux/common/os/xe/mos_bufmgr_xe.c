@@ -935,6 +935,94 @@ mos_vm_destroy_xe(struct mos_bufmgr *bufmgr, uint32_t vm_id)
     }
 }
 
+struct mos_xe_exec_queue_props {
+    struct drm_xe_ext_set_property timeslice;
+    struct drm_xe_ext_set_property priority;
+    struct drm_xe_ext_set_property protect;
+};
+
+static uint64_t
+__mos_build_exec_queue_extensions_xe(
+    struct mos_xe_bufmgr_gem *bufmgr_gem,
+    uint16_t engine_class,
+    uint16_t ctx_width,
+    uint16_t num_placements,
+    bool is_protected,
+    bool include_priority,
+    struct mos_xe_exec_queue_props *storage)
+{
+    struct drm_xe_ext_set_property *ext = nullptr;
+
+    if ((engine_class == DRM_XE_ENGINE_CLASS_RENDER
+                || engine_class == DRM_XE_ENGINE_CLASS_COMPUTE)
+                && (ctx_width * num_placements == 1)
+                && bufmgr_gem->exec_queue_timeslice != EXEC_QUEUE_TIMESLICE_DEFAULT)
+    {
+        memclear(storage->timeslice);
+        storage->timeslice.property = DRM_XE_EXEC_QUEUE_SET_PROPERTY_TIMESLICE;
+        storage->timeslice.value = bufmgr_gem->exec_queue_timeslice;
+        storage->timeslice.base.name = DRM_XE_EXEC_QUEUE_EXTENSION_SET_PROPERTY;
+        ext = &storage->timeslice;
+        MOS_DRM_NORMALMESSAGE("WA: exec_queue timeslice set by engine class(%d), value(%d)",
+                    engine_class, bufmgr_gem->exec_queue_timeslice);
+    }
+
+    if (include_priority && bufmgr_gem->exec_queue_priority >= 0)
+    {
+        memclear(storage->priority);
+        storage->priority.base.name = DRM_XE_EXEC_QUEUE_EXTENSION_SET_PROPERTY;
+        storage->priority.property = DRM_XE_EXEC_QUEUE_SET_PROPERTY_PRIORITY;
+        storage->priority.value = bufmgr_gem->exec_queue_priority;
+        storage->priority.base.next_extension = (uintptr_t)ext;
+        ext = &storage->priority;
+    }
+
+    if (is_protected)
+    {
+        memclear(storage->protect);
+        storage->protect.base.name = DRM_XE_EXEC_QUEUE_EXTENSION_SET_PROPERTY;
+        storage->protect.property = DRM_XE_EXEC_QUEUE_SET_PROPERTY_PXP_TYPE;
+        storage->protect.value = DRM_XE_PXP_TYPE_HWDRM;
+        storage->protect.base.next_extension = (uintptr_t)ext;
+        ext = &storage->protect;
+    }
+
+    return (uint64_t)(uintptr_t)ext;
+}
+
+static int
+__mos_exec_queue_create_xe(
+    struct mos_xe_bufmgr_gem *bufmgr_gem,
+    struct drm_xe_exec_queue_create *create,
+    uint16_t engine_class,
+    bool is_protected)
+{
+    struct mos_xe_exec_queue_props props;
+    bool with_priority = bufmgr_gem->exec_queue_priority >= 0;
+
+    create->extensions = __mos_build_exec_queue_extensions_xe(
+        bufmgr_gem, engine_class, create->width, create->num_placements,
+        is_protected, with_priority, &props);
+
+    int ret = drmIoctl(bufmgr_gem->fd, DRM_IOCTL_XE_EXEC_QUEUE_CREATE, create);
+    if (ret && with_priority && (errno == EPERM || errno == EACCES))
+    {
+        static bool warned_refused_priority = false;
+        if (!warned_refused_priority)
+        {
+            warned_refused_priority = true;
+            MOS_DRM_ASSERTMESSAGE(
+                "xe refused INTEL_MEDIA_EXEC_QUEUE_PRIORITY=%d (errno=%d); falling back to default priority",
+                bufmgr_gem->exec_queue_priority, errno);
+        }
+        create->extensions = __mos_build_exec_queue_extensions_xe(
+            bufmgr_gem, engine_class, create->width, create->num_placements,
+            is_protected, false, &props);
+        ret = drmIoctl(bufmgr_gem->fd, DRM_IOCTL_XE_EXEC_QUEUE_CREATE, create);
+    }
+    return ret;
+}
+
 static struct mos_linux_context *
 mos_context_create_shared_xe(
                             struct mos_bufmgr *bufmgr,
@@ -973,65 +1061,7 @@ mos_context_create_shared_xe(
     context = MOS_New(mos_xe_context);
     MOS_DRM_CHK_NULL_RETURN_VALUE(context, nullptr)
 
-    struct drm_xe_ext_set_property* ext = nullptr;
-    struct drm_xe_ext_set_property timeslice;
-    struct drm_xe_ext_set_property protect;
-    struct drm_xe_ext_set_property priority;
-
-    /**
-     * Set exec_queue timeslice for render/ compute only as WA to ensure exec sequence.
-     * Note, this is caused by a potential issue in kmd since exec_queue preemption by plenty of WL w/ same priority.
-     */
-    if ((engine_class == DRM_XE_ENGINE_CLASS_RENDER
-                || engine_class == DRM_XE_ENGINE_CLASS_COMPUTE)
-                && (ctx_width * num_placements == 1)
-                && bufmgr_gem->exec_queue_timeslice != EXEC_QUEUE_TIMESLICE_DEFAULT)
-    {
-        memclear(timeslice);
-        timeslice.property = DRM_XE_EXEC_QUEUE_SET_PROPERTY_TIMESLICE;
-        /**
-         * Note, this value indicates to maximum of time slice for WL instead of real waiting time.
-         */
-        timeslice.value = bufmgr_gem->exec_queue_timeslice;
-        timeslice.base.name = DRM_XE_EXEC_QUEUE_EXTENSION_SET_PROPERTY;
-        ext = &timeslice;
-        MOS_DRM_NORMALMESSAGE("WA: exec_queue timeslice set by engine class(%d), value(%d)",
-                    engine_class, bufmgr_gem->exec_queue_timeslice);
-    }
-
-    /**
-     * Set exec_queue priority when the process asked for one. A process
-     * sharing the GPU with others can lower itself so the others win when
-     * the engines are oversubscribed; raising above normal needs
-     * CAP_SYS_NICE and fails the create without it.
-     */
-    if (bufmgr_gem->exec_queue_priority >= 0)
-    {
-        memclear(priority);
-        priority.base.name = DRM_XE_EXEC_QUEUE_EXTENSION_SET_PROPERTY;
-        priority.property = DRM_XE_EXEC_QUEUE_SET_PROPERTY_PRIORITY;
-        priority.value = bufmgr_gem->exec_queue_priority;
-        priority.base.next_extension = (uintptr_t)ext;
-        ext = &priority;
-    }
-
-    /**
-     * Set exec_queue protect for PXP usage.
-     */
-    if (bContextProtected)
-    {
-        memclear(protect);
-        protect.base.name = DRM_XE_EXEC_QUEUE_EXTENSION_SET_PROPERTY,
-        protect.property = DRM_XE_EXEC_QUEUE_SET_PROPERTY_PXP_TYPE,
-        protect.value = DRM_XE_PXP_TYPE_HWDRM;
-
-        protect.base.next_extension = (uintptr_t)ext;
-        ext = &protect;
-    }
-    
-    create.extensions = (uintptr_t)ext;
-
-    ret = drmIoctl(bufmgr_gem->fd, DRM_IOCTL_XE_EXEC_QUEUE_CREATE, &create);
+    ret = __mos_exec_queue_create_xe(bufmgr_gem, &create, engine_class, bContextProtected);
 
     MOS_DRM_CHK_STATUS_MESSAGE_RETURN_VALUE_WH_OP(ret, context, MOS_Delete, nullptr,
                 "ioctl failed in DRM_IOCTL_XE_EXEC_QUEUE_CREATE, return error(%d)", ret);
@@ -1172,7 +1202,7 @@ __mos_context_restore_xe(struct mos_bufmgr *bufmgr,
     create.vm_id = context->ctx.vm_id;
     create.flags = context->flags;
     create.instances = (uintptr_t)engine_map;
-    ret = drmIoctl(bufmgr_gem->fd, DRM_IOCTL_XE_EXEC_QUEUE_CREATE, &create);
+    ret = __mos_exec_queue_create_xe(bufmgr_gem, &create, context->engine_class, context->is_protected);
     MOS_DRM_CHK_STATUS_MESSAGE_RETURN(ret,
                 "ioctl failed in DRM_IOCTL_XE_EXEC_QUEUE_CREATE of restore, return error(%d)", ret)
 
