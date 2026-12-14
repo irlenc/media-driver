@@ -24,8 +24,8 @@
  *      Xu, Zhengguo <zhengguo.xu@intel.com>
  */
 
-#ifdef HAVE_LIBGEN_H
 #include <time.h>
+#ifdef HAVE_LIBGEN_H
 #include <libgen.h>
 #endif
 #include <stdlib.h>
@@ -2152,7 +2152,9 @@ mos_gem_bo_wait_xe(struct mos_linux_bo *bo, int64_t timeout_ns)
         DRM_SYNCOBJ_WAIT_FLAGS_WAIT_ALL,
         EXEC_OBJECT_READ_XE | EXEC_OBJECT_WRITE_XE,
         nullptr);
-    return ret ? -ETIME : 0;
+    if (!ret)
+        return 0;
+    return errno == ETIME ? -ETIME : -errno;
 }
 
 /**
