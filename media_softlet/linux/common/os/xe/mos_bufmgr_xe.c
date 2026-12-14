@@ -3826,6 +3826,10 @@ mos_bufmgr_gem_init_xe(int fd, int batch_size)
             bufmgr_gem->exec_queue_priority = 1;
         else if (priority_env && !strcmp(priority_env, "high"))
             bufmgr_gem->exec_queue_priority = 2;
+        else if (priority_env && priority_env[0] != '\0')
+            MOS_DRM_ASSERTMESSAGE(
+                "Ignoring unknown INTEL_MEDIA_EXEC_QUEUE_PRIORITY='%s' (expected low, normal, or high)",
+                priority_env);
     }
     if (bufmgr_gem->exec_queue_timeslice <= 0
             || bufmgr_gem->exec_queue_timeslice >= EXEC_QUEUE_TIMESLICE_MAX)
