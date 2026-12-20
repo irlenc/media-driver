@@ -79,7 +79,8 @@ MOS_STATUS AvcVdencCqpRoiFeature::SetupROI()
                     break;
                 }
             }
-            if (dqpidx == -1)
+            // A zero delta region keeps zone 0.
+            if (dqpidx == -1 && m_picParam->ROI[i].PriorityLevelOrDQp != 0)
             {
                 return MOS_STATUS_INVALID_PARAMETER;
             }

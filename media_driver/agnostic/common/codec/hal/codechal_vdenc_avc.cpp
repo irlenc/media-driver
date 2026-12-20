@@ -4743,7 +4743,8 @@ MOS_STATUS CodechalVdencAvcState::SetupROIStreamIn(
                     break;
                 }
             }
-            CODECHAL_ENCODE_CHK_COND_RETURN(dqpidx == -1, "Max number of supported different dQP for ROI is %u", m_maxNumNativeRoi);
+            // A zero delta region keeps zone 0.
+            CODECHAL_ENCODE_CHK_COND_RETURN(dqpidx == -1 && m_avcPicParam->ROI[i].PriorityLevelOrDQp != 0, "Max number of supported different dQP for ROI is %u", m_maxNumNativeRoi);
 
             uint32_t curX, curY;
             for (curY = picParams->ROI[i].Top; curY < picParams->ROI[i].Bottom; curY++)
@@ -4798,14 +4799,19 @@ bool CodechalVdencAvcState::ProcessRoiDeltaQp()
     int32_t numQp = 0;
     for (int32_t i = 0; i < m_avcPicParam->NumROI; i++)
     {
+        // A zero delta is the non-ROI zone 0 and takes no distinct slot.
+        if (m_avcPicParam->ROI[i].PriorityLevelOrDQp == 0)
+        {
+            continue;
+        }
+
         bool dqpNew = true;
 
         //Get distinct delta Qps among all ROI regions, index 0 having the lowest delta qp
         int32_t k = numQp - 1;
         for (; k >= 0; k--)
         {
-            if (m_avcPicParam->ROI[i].PriorityLevelOrDQp == m_avcPicParam->ROIDistinctDeltaQp[k] ||
-                m_avcPicParam->ROI[i].PriorityLevelOrDQp == 0)
+            if (m_avcPicParam->ROI[i].PriorityLevelOrDQp == m_avcPicParam->ROIDistinctDeltaQp[k])
             {
                 dqpNew = false;
                 break;
@@ -4838,7 +4844,7 @@ bool CodechalVdencAvcState::ProcessRoiDeltaQp()
     }
     m_avcPicParam->NumROIDistinctDeltaQp = (int8_t)numQp;
 
-    bool bIsNativeROI        = (!(numQp > m_maxNumNativeRoi || m_avcPicParam->ROIDistinctDeltaQp[0] < -8 || m_avcPicParam->ROIDistinctDeltaQp[numQp - 1] > 7));
+    bool bIsNativeROI        = numQp == 0 || !(numQp > m_maxNumNativeRoi || m_avcPicParam->ROIDistinctDeltaQp[0] < -8 || m_avcPicParam->ROIDistinctDeltaQp[numQp - 1] > 7);
     bool bIsNativeROIAllowed = !m_vdencBrcEnabled || m_mbBrcEnabled;  // BRC native ROI require MBBRC on
 
     // return whether is native ROI or not
@@ -4962,7 +4968,8 @@ MOS_STATUS CodechalVdencAvcState::SetupBrcROIBuffer(PCODEC_AVC_ENCODE_PIC_PARAMS
                 break;
             }
         }
-        CODECHAL_ENCODE_CHK_COND_RETURN(dqpidx == -1, "Max number of supported different dQP for ROI is %u", m_maxNumBrcRoi);
+        // A zero delta region keeps zone 0.
+        CODECHAL_ENCODE_CHK_COND_RETURN(dqpidx == -1 && m_avcPicParam->ROI[i].PriorityLevelOrDQp != 0, "Max number of supported different dQP for ROI is %u", m_maxNumBrcRoi);
 
         uint32_t curX, curY;
         for (curY = picParams->ROI[i].Top; curY < picParams->ROI[i].Bottom; curY++)

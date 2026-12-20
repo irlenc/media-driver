@@ -1482,14 +1482,19 @@ bool CodechalVdencAvcStateG12::ProcessRoiDeltaQp()
     int32_t numQp = 0;
     for (int32_t i = 0; i < m_avcPicParam->NumROI; i++)
     {
+        // A zero delta is the non-ROI zone 0 and takes no distinct slot.
+        if (m_avcPicParam->ROI[i].PriorityLevelOrDQp == 0)
+        {
+            continue;
+        }
+
         bool dqpNew = true;
 
         //Get distinct delta Qps among all ROI regions, index 0 having the lowest delta qp
         int32_t k = numQp - 1;
         for (; k >= 0; k--)
         {
-            if (m_avcPicParam->ROI[i].PriorityLevelOrDQp == m_avcPicParam->ROIDistinctDeltaQp[k] ||
-                m_avcPicParam->ROI[i].PriorityLevelOrDQp == 0)
+            if (m_avcPicParam->ROI[i].PriorityLevelOrDQp == m_avcPicParam->ROIDistinctDeltaQp[k])
             {
                 dqpNew = false;
                 break;
@@ -1523,7 +1528,7 @@ bool CodechalVdencAvcStateG12::ProcessRoiDeltaQp()
     m_avcPicParam->NumROIDistinctDeltaQp = (int8_t)numQp;
 
     // return whether is native ROI or not
-    return !(numQp > m_maxNumNativeRoi || m_avcPicParam->ROIDistinctDeltaQp[0] < -8 || m_avcPicParam->ROIDistinctDeltaQp[numQp - 1] > 7);
+    return numQp == 0 || !(numQp > m_maxNumNativeRoi || m_avcPicParam->ROIDistinctDeltaQp[0] < -8 || m_avcPicParam->ROIDistinctDeltaQp[numQp - 1] > 7);
 }
 
 bool CodechalVdencAvcStateG12::IsMBBRCControlEnabled()

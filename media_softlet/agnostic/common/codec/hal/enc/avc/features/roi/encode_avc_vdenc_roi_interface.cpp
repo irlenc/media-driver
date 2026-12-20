@@ -129,14 +129,19 @@ bool AvcVdencRoiInterface::ProcessRoiDeltaQp()
     int32_t numQp = 0;
     for (int32_t i = 0; i < m_picParam->NumROI; i++)
     {
+        // A zero delta is the non-ROI zone 0 and takes no distinct slot.
+        if (m_picParam->ROI[i].PriorityLevelOrDQp == 0)
+        {
+            continue;
+        }
+
         bool dqpNew = true;
 
         //Get distinct delta Qps among all ROI regions, index 0 having the lowest delta qp
         int32_t k = numQp - 1;
         for (; k >= 0; k--)
         {
-            if (m_picParam->ROI[i].PriorityLevelOrDQp == m_picParam->ROIDistinctDeltaQp[k] ||
-                m_picParam->ROI[i].PriorityLevelOrDQp == 0)
+            if (m_picParam->ROI[i].PriorityLevelOrDQp == m_picParam->ROIDistinctDeltaQp[k])
             {
                 dqpNew = false;
                 break;
@@ -233,6 +238,11 @@ MOS_STATUS AvcVdencRoiInterface::GetDeltaQPIndex(uint32_t maxNumRoi, int32_t dqp
     ENCODE_FUNC_CALL();
 
     dqpIdx = -1;
+    // A zero delta region keeps zone 0.
+    if (dqp == 0)
+    {
+        return MOS_STATUS_SUCCESS;
+    }
     for (uint32_t j = 0; j < maxNumRoi; j++)
     {
         if (m_picParam->ROIDistinctDeltaQp[j] == dqp)
