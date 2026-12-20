@@ -236,11 +236,13 @@ MOS_STATUS MhwVdboxVdencInterfaceG9Skl::AddVdencImgStateCmd(
     // VDEnc CQP case ROI settings, BRC ROI will be handled in HuC FW
     if (!params->bVdencBRCEnabled && avcPicParams->NumROI)
     {
-        MHW_ASSERT(avcPicParams->NumROI < 4);
-
+        // The image state has three ROI zones. NumROI counts regions, which can
+        // exceed three while sharing at most three distinct deltas, and the
+        // distinct deltas are sorted into the front of ROIDistinctDeltaQp.
         int8_t priorityLevelOrDQp[ENCODE_VDENC_AVC_MAX_ROI_NUMBER_G9] = { 0 };
+        uint8_t numZones = (uint8_t)MOS_MIN(avcPicParams->NumROI, ENCODE_VDENC_AVC_MAX_ROI_NUMBER_G9);
 
-        for (uint8_t i = 0; i < avcPicParams->NumROI; i++)
+        for (uint8_t i = 0; i < numZones; i++)
         {
             int8_t dQpRoi = avcPicParams->ROIDistinctDeltaQp[i];
 
