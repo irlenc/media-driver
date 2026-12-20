@@ -3848,9 +3848,8 @@ DdiVp_SetProcPipelineBlendingParams(
     //         a. per-pixel alpha blending;
     //         b. per-pixel plus per-plane alpha blending;
     //     For non-promultilied surface, will support:
-    //         a. per-plane alpha blending;
-    //         b. per-pixel alpha blending;
-    //         c. NOT support per-pixel plus per-plane alpha blending;
+    //         a. per-pixel alpha blending;
+    //         b. per-pixel plus per-plane alpha blending;
     // Surfaces NOT contains alpha value, will not be devided into premultiplied or non-premultiplied:
     //     Will only support per-plane alpha blending.
     ///////////////////////////////////////////////////////////////////////////////////////////////////
@@ -3874,19 +3873,25 @@ DdiVp_SetProcPipelineBlendingParams(
             }
             pSrc->pBlendingParams->fAlpha = blend_state->global_alpha;
         }
-        else if(!bPreMultAlpha && bGlobalAlpha)       // Do per-plane alpha blending for non-premultiplied surface, not do per-pixel blending
+        else if(!bPreMultAlpha && bGlobalAlpha)       // Do per-pixel plus per-plane alpha blending for non-premultiplied surface.
         {
-            pSrc->pBlendingParams->BlendType = BLEND_CONSTANT;
-            pSrc->pBlendingParams->fAlpha    = blend_state->global_alpha;
-            VP_DDI_ASSERTMESSAGE("BLEND_CONSTANT do not support alpha calculating.\n");
+            // BLEND_CONSTANT would drop the per-pixel alpha and paint the
+            // transparent pixels of the surface at the plane alpha. The
+            // composite kernels multiply both alphas in BLEND_CONSTANT_SOURCE.
+            if(blend_state->global_alpha < 1.0f)
+            {
+                pSrc->pBlendingParams->BlendType = BLEND_CONSTANT_SOURCE;
+            }
+            else
+            {
+                pSrc->pBlendingParams->BlendType = BLEND_SOURCE;
+            }
+            pSrc->pBlendingParams->fAlpha = blend_state->global_alpha;
         }
         else if(!bPreMultAlpha && !bGlobalAlpha)      // Do per-pixel alpha blending for non-premultiplied surface
         {
             pSrc->pBlendingParams->BlendType = BLEND_SOURCE;
-            VP_DDI_ASSERTMESSAGE("BLEND_SOURCE do not support alpha calculating.\n");
         }
-
-        // Not support per-plane plus per-pixel alpha blending for non-premultiplied surface.
     }
     else
     {
